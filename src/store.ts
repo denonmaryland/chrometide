@@ -48,8 +48,8 @@ let lastLabel = "", lastAt = 0
 export const worldTaps = new Set<(w: World, label: string) => void>()
 const tap = (label: string) => worldTaps.forEach((f) => f(state.world, label))
 /** Change the world. Changes with the same label within a moment count as one step of undo. */
-export function edit(label: string, fn: (w: World) => void) {
-  const now = Date.now(), fresh = label !== lastLabel || now - lastAt > 700
+export function edit(label: string, fn: (w: World) => void, groupWindowMs = 700) {
+  const now = Date.now(), fresh = label !== lastLabel || lastAt === 0 || now - lastAt > groupWindowMs
   const next = clone(state.world); fn(next)
   // editing while the playhead sits on a key changes that key
   const ki = keyAt(next.anim, state.playhead); if (ki >= 0 && !label.startsWith("anim")) next.anim!.keys[ki].pose = pose(next)

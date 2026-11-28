@@ -2,7 +2,7 @@
 // push the land up and down.
 import * as React from "react"
 import * as THREE from "three"
-import { ImagePlus, Box, Boxes, Type, Circle, Cone, Copy, Cylinder, Dices, Diamond, Donut, Droplet, Hand, Lock, LockOpen, Mountain, Plus, Scissors, SlidersHorizontal, Sparkles, Trash2, TreeDeciduous, TreePine, Triangle, ArrowDownToLine, Disc, X } from "lucide-react"
+import { Paintbrush, ImagePlus, Box, Boxes, Type, Circle, Cone, Copy, Cylinder, Dices, Diamond, Donut, Droplet, Hand, Lock, LockOpen, Mountain, Plus, Scissors, SlidersHorizontal, Sparkles, Trash2, TreeDeciduous, TreePine, Triangle, ArrowDownToLine, Disc, X } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { nowLevels } from "@/audio"
 import { Engine, GRID, QUALITY } from "@/engine/engine"
 import { react } from "@/sound"
-import { type Kind, type LockKey, type Vec3, KINDS, KIND_LABEL, mat, thing } from "@/engine/scene"
+import { clone, MAX_THINGS, newId, type Kind, type LockKey, type Vec3, KINDS, KIND_LABEL, mat, thing } from "@/engine/scene"
 import { pickCutout } from "@/io"
 import { WordBox } from "@/features/word-world"
 import { SHAPE_BY_ID, SHAPES } from "@/engine/shapes"
@@ -66,6 +66,10 @@ export function Viewport() {
   const world = useApp((s) => s.world), sel = useApp((s) => s.sel), quality = useApp((s) => s.quality), wires = useApp((s) => s.wires), mask = useApp((s) => s.mask)
   const locks = useApp((s) => s.locks), rolls = useApp((s) => s.rolls), status = useApp((s) => s.status), sculpt = useApp((s) => s.sculpt)
   const picked = useApp(selectedThing)
+  const [brushId, setBrushId] = React.useState<string | null>(null)
+  const painting = !!picked && brushId === picked.id
+  React.useEffect(() => { setBrushId(null) }, [picked?.id])
+  const stroke = React.useRef({ label: "", x: 0, y: 0 })
   const box = React.useRef<HTMLDivElement>(null), canvas = React.useRef<HTMLCanvasElement>(null)
   const [css, setCss] = React.useState({ w: 640, h: 480 }); const [err, setErr] = React.useState(""); const [lost, setLost] = React.useState<"" | "lost" | "gone">("")
 
@@ -109,10 +113,21 @@ export function Viewport() {
   }, [css])
 
   // ---------- touching the picture ----------
-  const drag = React.useRef<null | { mode: "orbit" | "thing" | "sun" | "sculpt" | "pan"; id?: string; x: number; y: number; moved: boolean; planeY: number; off: [number, number]; hit: string }>(null)
+  const drag = React.useRef<null | { mode: "orbit" | "thing" | "sun" | "sculpt" | "pan" | "paint"; id?: string; x: number; y: number; moved: boolean; planeY: number; off: [number, number]; hit: string }>(null)
   const pts = React.useRef(new Map<number, [number, number]>()); const pinch = React.useRef(0)
   const at = (e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height] as const }
   const onPlane = (nx: number, ny: number, y: number) => { const { ro, rd } = engine!.ray(nx, ny); if (Math.abs(rd.y) < 1e-4) return null; const t = (y - ro.y) / rd.y; return t > 0 && t < 400 ? ro.clone().addScaledVector(rd, t) : null }
+
+  function stamp(hit: ReturnType<Engine["pick"]>) {
+    const state = get(), source = selectedThing(state)
+    if (!source || source.id !== brushId || state.world.things.length >= MAX_THINGS) return
+    if (hit?.kind !== "land" && hit?.kind !== "sea") return
+    const copy = clone(source)
+    copy.id = newId()
+    copy.name = source.name + " copy"
+    copy.pos = [hit.point[0], hit.point[1] + copy.size[1], hit.point[2]]
+    edit(stroke.current.label, world => { world.things.push(copy) }, Infinity)
+  }
 
   const down = (e: React.PointerEvent) => {
     if (!engine) return
@@ -120,6 +135,12 @@ export function Viewport() {
     if (pts.current.size > 1) { drag.current = null; return }
     const [nx, ny] = at(e), w = get().world, hit = engine.pick(nx, ny)
     const d = { x: e.clientX, y: e.clientY, moved: false, planeY: 0, off: [0, 0] as [number, number], hit: hit?.kind ?? "sky", id: hit?.id }
+    if (painting && e.button === 0 && !e.shiftKey) {
+      drag.current = { ...d, mode: "paint" }
+      stroke.current = { label: "paint:" + newId(), x: e.clientX, y: e.clientY }
+      stamp(hit)
+      return
+    }
     if (hit?.kind === "thing" && hit.id) {
       const t = w.things.find((x) => x.id === hit.id)!; patch({ sel: { type: "thing", id: t.id } })
       const p = onPlane(nx, ny, t.pos[1]); drag.current = { ...d, mode: "thing", id: t.id, planeY: t.pos[1], off: p ? [t.pos[0] - p.x, t.pos[2] - p.z] : [0, 0] }; return
@@ -138,6 +159,14 @@ export function Viewport() {
     const d = drag.current; if (!d) return
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) d.moved = true
     const [nx, ny] = at(e)
+    if (d.mode === "paint") {
+      if (!painting || get().world.things.length >= MAX_THINGS) return
+      if (Math.hypot(e.clientX - stroke.current.x, e.clientY - stroke.current.y) < 36) return
+      stroke.current.x = e.clientX
+      stroke.current.y = e.clientY
+      if (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) stamp(engine.pick(nx, ny))
+      return
+    }
     if (d.mode === "orbit") edit("orbit", (w) => { w.cam.yaw -= dx * 0.006; w.cam.pitch = Math.max(0.01, Math.min(1.5, w.cam.pitch + dy * 0.004)) })
     else if (d.mode === "pan") edit("pan", (w) => { const b = engine!.ray(0.5, 0.5).basis, k = w.cam.dist * 0.0016; w.cam.target = [w.cam.target[0] - b.rt.x * dx * k + b.up.x * dy * k, Math.max(0, w.cam.target[1] - b.rt.y * dx * k + b.up.y * dy * k), w.cam.target[2] - b.rt.z * dx * k + b.up.z * dy * k] })
     else if (d.mode === "thing" && d.id && d.moved) {
@@ -153,13 +182,13 @@ export function Viewport() {
   }
   const wheel = React.useCallback((e: WheelEvent) => { e.preventDefault(); edit("zoom", (w) => { w.cam.dist = Math.max(3, Math.min(120, w.cam.dist * Math.exp(e.deltaY * 0.0012))) }) }, [])
   React.useEffect(() => { const c = canvas.current!; c.addEventListener("wheel", wheel, { passive: false }); return () => c.removeEventListener("wheel", wheel) }, [wheel])
-  const dbl = (e: React.MouseEvent) => { if (!engine) return; const [nx, ny] = at(e), h = engine.pick(nx, ny); if (h && h.kind !== "sky") edit("focus", (w) => { w.cam.focus = Math.max(0.5, h.dist) }) }
+  const dbl = (e: React.MouseEvent) => { if (!engine || painting) return; const [nx, ny] = at(e), h = engine.pick(nx, ny); if (h && h.kind !== "sky") edit("focus", (w) => { w.cam.focus = Math.max(0.5, h.dist) }) }
 
   const pct = status.phase === "done" ? 1 : status.samples / Math.max(1, status.target)
   return (
     <div ref={box} className="relative flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden max-md:pb-2" data-testid="viewport">
       <div className="relative shadow-[0_30px_80px_-30px_rgba(0,0,0,.8)] ring-1 ring-white/10" style={{ width: css.w, height: css.h }}>
-        <canvas ref={canvas} className={cn("block size-full touch-none rounded-[3px]", sculpt.tool !== "off" && sel.type === "land" ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing")}
+        <canvas ref={canvas} className={cn("block size-full touch-none rounded-[3px]", painting || (sculpt.tool !== "off" && sel.type === "land") ? "cursor-crosshair" : "cursor-grab active:cursor-grabbing")}
           onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onDoubleClick={dbl} onContextMenu={(e) => e.preventDefault()} aria-label="The world. Drag to look around." />
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden rounded-b-[3px]">
           <div className="h-full bg-white/70 transition-[width,opacity] duration-300" style={{ width: `${pct * 100}%`, opacity: status.phase === "done" ? 0 : 1 }} />
@@ -174,10 +203,15 @@ export function Viewport() {
           <span className="max-w-40 truncate px-2 text-[12.5px] font-medium">{picked.name}</span>
           <Tip label={picked.role === "cut" ? "It cuts a hole now: make it solid again" : "Cut a hole with it in what it touches"}><Button variant={picked.role === "cut" ? "glass" : "ghost"} size="icon-sm" aria-pressed={picked.role === "cut"} aria-label="Cut a hole with it" onClick={() => editThing(picked.id, "role", (t) => { t.role = t.role === "cut" ? "solid" : "cut" })}><Scissors /></Button></Tip>
           <Tip label="Rest it on the ground"><Button variant="ghost" size="icon-sm" aria-label="Rest it on the ground" onClick={() => { const g = engine?.groundAt(picked.pos[0], picked.pos[2]) ?? 0; editThing(picked.id, "land", (t) => { t.pos[1] = g + t.size[1] }) }}><ArrowDownToLine /></Button></Tip>
+          <Tip label="Drag across land or water to paint copies"><Button variant={painting ? "glass" : "ghost"} size="sm" aria-pressed={painting} onClick={() => setBrushId(painting ? null : picked.id)}><Paintbrush /> Paint copies</Button></Tip>
           <Tip label="Make a copy (Ctrl D)"><Button variant="ghost" size="icon-sm" aria-label="Make a copy" onClick={() => duplicateThing(picked.id)}><Copy /></Button></Tip>
           <Tip label="Remove it (Delete)"><Button variant="ghost" size="icon-sm" aria-label="Remove it" onClick={() => removeThing(picked.id)}><Trash2 /></Button></Tip>
         </div>
       )}
+
+      {painting && <div role="status" className="glass-panel pointer-events-none absolute top-14 rounded-md px-3 py-1 text-xs">
+        {world.things.length >= MAX_THINGS ? "World full" : "Drag on land or water"} · {world.things.length}/{MAX_THINGS}
+      </div>}
 
       {/* the dock: add a thing, roll the dice. Floats on the picture on a wide screen, sits under it on a phone */}
       <div className="relative z-10 shrink-0 md:absolute md:bottom-4 md:left-1/2 md:-translate-x-1/2">
