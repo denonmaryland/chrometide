@@ -444,6 +444,26 @@ export class Engine {
     this.r.readRenderTargetPixels(out, 0, 0, width, height, px); out.dispose()
     return px
   }
+  private async readStill(hdr: THREE.WebGLRenderTarget, width: number, height: number) {
+    const out = this.developTo(hdr, width, height)
+    try {
+      const pixels = new Uint8Array(width * height * 4)
+      // The final shader writes alpha 1 even for black or single-color worlds.
+      const isComplete = () => {
+        for (let alpha = 3; alpha < pixels.length; alpha += 4) {
+          if (pixels[alpha] !== 255) return false
+        }
+        return true
+      }
+      this.r.readRenderTargetPixels(out, 0, 0, width, height, pixels)
+      if (!isComplete()) {
+        // A driver can leave the destination untouched. Retry using a GPU transfer buffer.
+        await this.r.readRenderTargetPixelsAsync(out, 0, 0, width, height, pixels)
+        if (!isComplete()) throw new Error("The browser could not read the finished picture. Try a smaller frame and save again.")
+      }
+      return pixels
+    } finally { out.dispose() }
+  }
   private developTo(hdr: THREE.WebGLRenderTarget, width: number, height: number) {
     const out = new THREE.WebGLRenderTarget(width, height, { depthBuffer: false, generateMipmaps: false }), m = this.showMat.uniforms
     m.tAcc.value = hdr.texture; m.uRes.value.set(width, height); m.uHave.value = 2
@@ -482,7 +502,7 @@ export class Engine {
           if (each > 70) strip = Math.max(4, Math.round(strip * 0.6)); else if (each < 20) strip = Math.min(height, Math.round(strip * 1.3) + 1)
         }
       }
-      const px = this.develop(hdr, width, height); onProgress?.(1)
+      const px = await this.readStill(hdr, width, height); onProgress?.(1)
       return this.toCanvas(px, width, height)
     } finally { hdr.dispose(); this.paused = false; this.dirty = true } // whatever happened, the live picture carries on
   }

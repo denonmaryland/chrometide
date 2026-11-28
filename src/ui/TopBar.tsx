@@ -21,7 +21,7 @@ import { selectedTerrainId, edit, engine, get, patch, redo, shareLink, undo, use
 import { Tip } from "./Viewport"
 
 export function download(canvas: HTMLCanvasElement, name: string) {
-  canvas.toBlob((b) => { if (!b) return; const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000) }, "image/png")
+  canvas.toBlob((b) => { if (!b || !b.size) { notify("The browser could not create the PNG. Try a smaller frame and save again."); return } const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000) }, "image/png")
 }
 export const fileName = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "world"
 
