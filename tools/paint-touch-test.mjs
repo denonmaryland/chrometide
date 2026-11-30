@@ -42,7 +42,51 @@ try {
   }
   await page.waitForFunction(() => window.__engine.done)
   await page.screenshot({ path: path.join(root, "shots", "paint-touch.png") })
-  console.log("Touch placements verified at heights", elevations)
+  // Pick four exposed hillside points along one straight drag, clear of the earlier taps.
+  const stroke = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas")
+    const box = canvas.getBoundingClientRect()
+    for (let y = Math.ceil(box.top + 8); y < box.bottom - 8; y += 8) {
+      for (let x = Math.ceil(box.left + 8); x < box.right - 148; x += 8) {
+        const points = []
+        for (let i = 0; i < 4; i++) {
+          const px = x + i * 46
+          if (document.elementFromPoint(px, y) !== canvas) break
+          const hit = window.__engine.pick((px - box.left) / box.width, (y - box.top) / box.height)
+          if (hit?.kind !== "land") break
+          points.push({ x: px, y, ground: hit.point })
+        }
+        const heights = points.map(point => point.ground[1])
+        if (points.length === 4 && Math.max(...heights) - Math.min(...heights) > 0.5) return points
+      }
+    }
+  })
+  assert.ok(stroke, "expected a clear drag across the slope")
+  const world = () => page.evaluate(() => window.__app.get().world)
+  const before = await world()
+  const input = await page.context().newCDPSession(page)
+  for (const [index, { x, y }] of stroke.entries()) {
+    await input.send("Input.dispatchTouchEvent", {
+      type: index === 0 ? "touchStart" : "touchMove", touchPoints: [{ x, y, id: 1 }],
+    })
+  }
+  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  const painted = await world()
+  const copies = painted.things.slice(before.things.length)
+  assert.equal(copies.length, stroke.length)
+  assert.deepEqual(painted.cam, before.cam)
+  copies.forEach((copy, index) => {
+    const base = [copy.pos[0], copy.pos[1] - copy.size[1], copy.pos[2]]
+    assert.ok(base.every((v, axis) => Math.abs(v - stroke[index].ground[axis]) < 0.01))
+  })
+  await page.waitForFunction(() => window.__engine.done)
+  await page.screenshot({ path: path.join(root, "shots", "hillside-stroke.png") })
+  await page.getByTestId("more-menu").tap()
+  await page.getByRole("menuitem", { name: "Undo", exact: true }).tap()
+  assert.deepEqual(await world(), before)
+  await page.waitForFunction(() => window.__engine.done)
+  await page.screenshot({ path: path.join(root, "shots", "hillside-undo.png") })
+  console.log("One touch drag placed four copies at the terrain heights. One undo restored the world.")
 } finally {
   await chromium.close()
   server.close()
