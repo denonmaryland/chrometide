@@ -17,7 +17,7 @@ import { pickCutout } from "@/io"
 import { WordBox } from "@/features/word-world"
 import { SHAPE_BY_ID, SHAPES } from "@/engine/shapes"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { addTerrain, selectedTerrainId, editTerrain, addThing, duplicateThing, edit, editThing, engine, get, patch, removeThing, rollDice, selectedThing, setEngine, shareLink, toggleLock, useApp } from "@/store"
+import { addTerrain, selectedTerrainId, editTerrain, addThing, duplicateThing, edit, editThing, engine, get, patch, removeThing, rollDice, selectedThing, setEngine, shareLink, toggleLock, undo, useApp } from "@/store"
 
 import { WELCOME_KEY, toggleSheet, useSheet } from "./sheet"
 
@@ -66,6 +66,7 @@ export function Viewport() {
   const world = useApp((s) => s.world), sel = useApp((s) => s.sel), quality = useApp((s) => s.quality), wires = useApp((s) => s.wires), mask = useApp((s) => s.mask)
   const locks = useApp((s) => s.locks), rolls = useApp((s) => s.rolls), status = useApp((s) => s.status), sculpt = useApp((s) => s.sculpt)
   const picked = useApp(selectedThing)
+  const canUndo = useApp(s => s.past.length > 0)
   const [brushId, setBrushId] = React.useState<string | null>(null)
   const painting = !!picked && brushId === picked.id
   React.useEffect(() => { setBrushId(null) }, [picked?.id])
@@ -209,8 +210,10 @@ export function Viewport() {
         </div>
       )}
 
-      {painting && <div role="status" className="glass-panel pointer-events-none absolute top-14 rounded-md px-3 py-1 text-xs">
-        {world.things.length >= MAX_THINGS ? "World full" : "Drag on land or water"} · {world.things.length}/{MAX_THINGS}
+      {painting && <div className="glass-panel pointer-events-none absolute top-14 flex items-center gap-2 rounded-md px-3 py-1 text-xs">
+        <span role="status">
+        {world.things.length >= MAX_THINGS ? "World full" : "Drag on land or water"} · {world.things.length}/{MAX_THINGS}</span>
+        {world.things.length >= MAX_THINGS && canUndo && <Button className="pointer-events-auto" variant="glass" size="sm" onClick={undo}>Undo</Button>}
       </div>}
 
       {/* the dock: add a thing, roll the dice. Floats on the picture on a wide screen, sits under it on a phone */}
