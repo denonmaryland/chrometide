@@ -65,12 +65,15 @@ try {
   const world = () => page.evaluate(() => window.__app.get().world)
   const before = await world()
   const input = await page.context().newCDPSession(page)
-  for (const [index, { x, y }] of stroke.entries()) {
-    await input.send("Input.dispatchTouchEvent", {
-      type: index === 0 ? "touchStart" : "touchMove", touchPoints: [{ x, y, id: 1 }],
-    })
+  async function dragStroke() {
+    for (const [index, { x, y }] of stroke.entries()) {
+      await input.send("Input.dispatchTouchEvent", {
+        type: index === 0 ? "touchStart" : "touchMove", touchPoints: [{ x, y, id: 1 }],
+      })
+    }
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
   }
-  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  await dragStroke()
   const painted = await world()
   const copies = painted.things.slice(before.things.length)
   assert.equal(copies.length, stroke.length)
@@ -86,6 +89,27 @@ try {
   assert.deepEqual(await world(), before)
   await page.waitForFunction(() => window.__engine.done)
   await page.screenshot({ path: path.join(root, "shots", "hillside-undo.png") })
+  // Leave room for two copies, then repeat the four-point gesture.
+  await page.evaluate(() => window.__app.edit("near-limit fixture", world => {
+    while (world.things.length < 18) {
+      const copy = structuredClone(world.things.at(-1))
+      copy.id = crypto.randomUUID()
+      copy.pos = [100 + world.things.length, 0, 100]
+      world.things.push(copy)
+    }
+  }))
+  const nearLimit = await world()
+  assert.equal(nearLimit.things.length, 18)
+  await dragStroke()
+  const full = await world()
+  assert.equal(full.things.length, 20)
+  assert.deepEqual(full.things.slice(0, 18), nearLimit.things)
+  await page.waitForFunction(() => window.__engine.done)
+  await page.screenshot({ path: path.join(root, "shots", "paint-touch-limit.png") })
+  await page.getByTestId("more-menu").tap()
+  await page.getByRole("menuitem", { name: "Undo", exact: true }).tap()
+  assert.deepEqual(await world(), nearLimit)
+  console.log("One capped touch stroke went from 18 to 20. One Undo restored the exact 18-object world.")
   console.log("One touch drag placed four copies at the terrain heights. One undo restored the world.")
 } finally {
   await chromium.close()
