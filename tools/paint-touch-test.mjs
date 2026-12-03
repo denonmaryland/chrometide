@@ -108,6 +108,22 @@ try {
   await page.screenshot({ path: path.join(root, "shots", "paint-touch-limit.png") })
   await page.getByTestId("viewport").getByRole("button", { name: "Undo", exact: true }).tap()
   assert.deepEqual(await world(), nearLimit)
+  // A pinch starting over exposed land should move the camera without making a copy.
+  const first = { x: stroke[0].x, y: stroke[0].y, id: 1 }
+  const second = { x: first.x + 48, y: first.y, id: 2 }
+  await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] })
+  await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, second] })
+  for (const spread of [12, 32]) {
+    await input.send("Input.dispatchTouchEvent", {
+      type: "touchMove", touchPoints: [first, { ...second, x: second.x + spread }],
+    })
+  }
+  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] })
+  const zoomed = await world()
+  assert.ok(zoomed.cam.dist < nearLimit.cam.dist, "pinch should zoom in")
+  assert.deepEqual(zoomed.things, nearLimit.things, "pinch should leave every object alone")
+  await page.waitForFunction(() => window.__engine.done)
+  await page.screenshot({ path: path.join(root, "shots", "brush-pinch.png") })
   console.log("One capped touch stroke went from 18 to 20. One Undo restored the exact 18-object world.")
   console.log("One touch drag placed four copies at the terrain heights. One undo restored the world.")
 } finally {

@@ -115,6 +115,7 @@ export function Viewport() {
 
   // ---------- touching the picture ----------
   const drag = React.useRef<null | { mode: "orbit" | "thing" | "sun" | "sculpt" | "pan" | "paint"; id?: string; x: number; y: number; moved: boolean; planeY: number; off: [number, number]; hit: string }>(null)
+  const pendingTouchStamp = React.useRef<ReturnType<Engine["pick"]> | null>(null)
   const pts = React.useRef(new Map<number, [number, number]>()); const pinch = React.useRef(0)
   const at = (e: { clientX: number; clientY: number }) => { const r = canvas.current!.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height] as const }
   const onPlane = (nx: number, ny: number, y: number) => { const { ro, rd } = engine!.ray(nx, ny); if (Math.abs(rd.y) < 1e-4) return null; const t = (y - ro.y) / rd.y; return t > 0 && t < 400 ? ro.clone().addScaledVector(rd, t) : null }
@@ -133,13 +134,14 @@ export function Viewport() {
   const down = (e: React.PointerEvent) => {
     if (!engine) return
     canvas.current!.setPointerCapture(e.pointerId); pts.current.set(e.pointerId, [e.clientX, e.clientY]); pinch.current = 0
-    if (pts.current.size > 1) { drag.current = null; return }
+    if (pts.current.size > 1) { pendingTouchStamp.current = null; drag.current = null; return }
     const [nx, ny] = at(e), w = get().world, hit = engine.pick(nx, ny)
     const d = { x: e.clientX, y: e.clientY, moved: false, planeY: 0, off: [0, 0] as [number, number], hit: hit?.kind ?? "sky", id: hit?.id }
     if (painting && e.button === 0 && !e.shiftKey) {
       drag.current = { ...d, mode: "paint" }
       stroke.current = { label: "paint:" + newId(), x: e.clientX, y: e.clientY }
-      stamp(hit)
+      if (e.pointerType === "touch") pendingTouchStamp.current = hit
+      else stamp(hit)
       return
     }
     if (hit?.kind === "thing" && hit.id) {
@@ -163,6 +165,10 @@ export function Viewport() {
     if (d.mode === "paint") {
       if (!painting || get().world.things.length >= MAX_THINGS) return
       if (Math.hypot(e.clientX - stroke.current.x, e.clientY - stroke.current.y) < 36) return
+      if (pendingTouchStamp.current) {
+        stamp(pendingTouchStamp.current)
+        pendingTouchStamp.current = null
+      }
       stroke.current.x = e.clientX
       stroke.current.y = e.clientY
       if (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) stamp(engine.pick(nx, ny))
@@ -178,6 +184,8 @@ export function Viewport() {
     else if (d.mode === "sculpt") { const h = engine.pick(nx, ny); if (h && ((h.kind === "land" && h.id === d.id) || h.kind === "sea")) sculptAt(d.id, h.point[0], h.point[2], get().sculpt.tool as SculptTool, get().sculpt.size) }
   }
   const up = (e: React.PointerEvent) => {
+    if (e.type === "pointerup" && drag.current?.mode === "paint" && pendingTouchStamp.current) stamp(pendingTouchStamp.current)
+    pendingTouchStamp.current = null
     pts.current.delete(e.pointerId); pinch.current = 0; const d = drag.current; drag.current = null
     if (d && !d.moved && d.mode === "orbit") { const k = d.hit; if (k === "land") patch({ sel: { type: "land", id: d.id } }); else if (k === "sky" || k === "sea" || k === "title") patch({ sel: { type: k } }) }
   }
