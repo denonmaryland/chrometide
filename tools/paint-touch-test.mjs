@@ -113,7 +113,11 @@ try {
   const second = { x: first.x + 48, y: first.y, id: 2 }
   await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first] })
   await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [first, second] })
-  for (const spread of [12, 32]) {
+  await input.send("Input.dispatchTouchEvent", {
+    type: "touchMove", touchPoints: [first, { ...second, x: second.x + 12 }],
+  })
+  assert.ok((await world()).cam.dist < nearLimit.cam.dist, "first pinch movement should zoom in")
+  for (const spread of [24, 32]) {
     await input.send("Input.dispatchTouchEvent", {
       type: "touchMove", touchPoints: [first, { ...second, x: second.x + spread }],
     })

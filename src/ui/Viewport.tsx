@@ -131,9 +131,15 @@ export function Viewport() {
     edit(stroke.current.label, world => { world.things.push(copy) }, Infinity)
   }
 
+  function pinchDistance() {
+    if (pts.current.size !== 2) return 0
+    const [a, b] = pts.current.values()
+    return Math.hypot(a[0] - b[0], a[1] - b[1])
+  }
+
   const down = (e: React.PointerEvent) => {
     if (!engine) return
-    canvas.current!.setPointerCapture(e.pointerId); pts.current.set(e.pointerId, [e.clientX, e.clientY]); pinch.current = 0
+    canvas.current!.setPointerCapture(e.pointerId); pts.current.set(e.pointerId, [e.clientX, e.clientY]); pinch.current = pinchDistance()
     if (pts.current.size > 1) { pendingTouchStamp.current = null; drag.current = null; return }
     const [nx, ny] = at(e), w = get().world, hit = engine.pick(nx, ny)
     const d = { x: e.clientX, y: e.clientY, moved: false, planeY: 0, off: [0, 0] as [number, number], hit: hit?.kind ?? "sky", id: hit?.id }
@@ -157,8 +163,8 @@ export function Viewport() {
   const move = (e: React.PointerEvent) => {
     const p = pts.current.get(e.pointerId); if (!p || !engine) return
     const dx = e.clientX - p[0], dy = e.clientY - p[1]; pts.current.set(e.pointerId, [e.clientX, e.clientY])
-    if (pts.current.size === 2) { const v = [...pts.current.values()], dist = Math.hypot(v[0][0] - v[1][0], v[0][1] - v[1][1])
-      if (pinch.current) { const k = pinch.current / dist; edit("zoom", (w) => { w.cam.dist = Math.max(3, Math.min(120, w.cam.dist * k)) }) } pinch.current = dist; return }
+    if (pts.current.size === 2) { const dist = pinchDistance()
+      if (pinch.current && dist) { const k = pinch.current / dist; edit("zoom", (w) => { w.cam.dist = Math.max(3, Math.min(120, w.cam.dist * k)) }) } pinch.current = dist; return }
     const d = drag.current; if (!d) return
     if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 3) d.moved = true
     const [nx, ny] = at(e)
@@ -186,7 +192,7 @@ export function Viewport() {
   const up = (e: React.PointerEvent) => {
     if (e.type === "pointerup" && drag.current?.mode === "paint" && pendingTouchStamp.current) stamp(pendingTouchStamp.current)
     pendingTouchStamp.current = null
-    pts.current.delete(e.pointerId); pinch.current = 0; const d = drag.current; drag.current = null
+    pts.current.delete(e.pointerId); pinch.current = pinchDistance(); const d = drag.current; drag.current = null
     if (d && !d.moved && d.mode === "orbit") { const k = d.hit; if (k === "land") patch({ sel: { type: "land", id: d.id } }); else if (k === "sky" || k === "sea" || k === "title") patch({ sel: { type: k } }) }
   }
   const wheel = React.useCallback((e: WheelEvent) => { e.preventDefault(); edit("zoom", (w) => { w.cam.dist = Math.max(3, Math.min(120, w.cam.dist * Math.exp(e.deltaY * 0.0012))) }) }, [])
